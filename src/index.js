@@ -2,6 +2,8 @@ import { makeWASocket, DisconnectReason, useMultiFileAuthState } from "@whiskeys
 import pino from "pino";
 import qrcode from "qrcode-terminal";
 import { config } from "./config/config.js";
+import main from "./utils/gemini.js";
+import { markdownToWhatsApp } from "./utils/formatter.js";
 
 const logger = pino({ level: config.logLevel });
 
@@ -52,15 +54,32 @@ async function connectToWhatsApp() {
                 const messageText = message.message?.conversation ||
                     message.message?.extendedTextMessage?.text || "";
 
-                // The ID who send the message
                 const from = message.key.remoteJid;
 
-                // Sample automated message
-                if (messageText) {
-                    await sock.sendMessage(from, {
-                        text: `You said: "${messageText}"`
-                    });
-                    console.log("✅ Message sent\n");
+                if (messageText.startsWith("!chat ")) {
+                    try {
+                        // Show online
+                        await sock.sendPresenceUpdate('available', from);
+
+                        // Show typing indicator
+                        await sock.sendPresenceUpdate('composing', from);
+
+                        // Send prompt and get gemini response
+                        const response = await main(messageText);
+                        const formattedResponse = markdownToWhatsApp(response);
+
+                        // Pause typing indicator
+                        await sock.sendPresenceUpdate('paused', from);
+
+                        // Send message to WhatsApp
+                        await sock.sendMessage(from, {
+                            text: `Gemini ✨: ${formattedResponse}`
+                        });
+                        console.log("✅ Message sent\n");
+                    } catch (error) {
+                        console.error("❌ Error processing message", error.message);
+                        await sock.sendPresenceUpdate('paused', from);
+                    }
                 }
             }
         });
